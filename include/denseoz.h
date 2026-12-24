@@ -81,7 +81,8 @@ typedef struct {
                                 GEMMs that do not fit are split, never run natively.              */
     size_t mem_budget_bytes; /* target for all extra device memory, if workspace_bytes is 0       */
     int    min_size;         /* call the native routine when the smallest matrix dimension is
-                                below this; -1 (default): a measured value, 0: never              */
+                                below this; -1 (default): where native code was measured to be
+                                faster, 0: never                                                  */
     int    tile;             /* diagonal tile size; 0 (default): automatic                        */
     int    outer_nb;         /* DpotrfOz: outer block size; 0 (default): 4096                     */
     int    emulate;          /* 1 (default); 0: same algorithm in native FP64, for comparison     */

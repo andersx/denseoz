@@ -55,9 +55,11 @@ __global__ void k_scale(double *Xp, long ldX, bool Xt, int m, int c, double beta
             x = (beta == 0.0) ? 0.0 : beta * x;
         }
 }
-__global__ void k_first_bad(const double *Dp, long ldD, int c, int *out) {
-    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < c; i += gridDim.x * blockDim.x)
-        if (!(Dp[i + (long)i * ldD] > 0.0)) atomicMin(out, i + 1);
+__global__ void k_first_bad(const double *Dp, long ldD, int c, bool zero, int *out) {
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < c; i += gridDim.x * blockDim.x) {
+        double d = Dp[i + (long)i * ldD];
+        if (zero ? d == 0.0 : !(d > 0.0)) atomicMin(out, i + 1);
+    }
 }
 
 dim3 grid2(int fast, int slow) {
@@ -94,11 +96,13 @@ void scale(View X, double beta, bool lower_only, cudaStream_t s) {
     k_scale<<<X.t ? grid2(X.c, X.m) : grid2(X.m, X.c), 256, 0, s>>>(X.p, X.ld, X.t, X.m, X.c, beta, lower_only);
     OZ_CU(cudaGetLastError());
 }
-void first_bad_pivot(View D, int *out, cudaStream_t s) {
+static void first_pivot(View D, bool zero, int *out, cudaStream_t s) {
     OZ_CU(cudaMemsetAsync(out, 0x7f, sizeof(int), s));  // larger than any index
-    k_first_bad<<<std::max(1, std::min((D.c + 255) / 256, 1024)), 256, 0, s>>>(D.p, D.ld, D.c, out);
+    k_first_bad<<<std::max(1, std::min((D.c + 255) / 256, 1024)), 256, 0, s>>>(D.p, D.ld, D.c, zero, out);
     OZ_CU(cudaGetLastError());
 }
+void first_zero_pivot(View D, int *out, cudaStream_t s) { first_pivot(D, true, out, s); }
+void first_bad_pivot(View D, int *out, cudaStream_t s) { first_pivot(D, false, out, s); }
 
 denseozStatus_t cache_get(denseozHandle_t handle, Cache **out) {
     int dev = 0;

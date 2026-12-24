@@ -359,11 +359,12 @@ static void t_api() {
     OK(DpotrfOz(H, up ? UP : LO, m, F.p, m, &info, &o)); ++runs; EXPECT(info == bad, "potrf n=%d up=%d: info %d, expected %d (min_size %d)", m, up, info, bad, min_size);
   }
   { Mat F = factor(P, false); OK(DpotrfOz(H, LO, np, P.p, np, &info, nullptr)); EXPECT(info == 0, "factorization after a failed one"); }
-  for (int bad : {1, 700, n}) {
+  for (int min_size : {0, 1 << 20}) for (int bad : {1, 700, n}) {
+    denseozOptsDefault(&o); o.min_size = min_size;
     Mat F(A); set1(F, bad - 1, 0.0); Mat F0(F), X(B);
-    OK(DtrtriOz(H, LO, NU, n, F.p, n, &info, nullptr)); ++runs; EXPECT(info == bad && diff(F, F0) == 0, "trtri: info %d, expected %d", info, bad);
-    OK(DpotriOz(H, UP, n, F.p, n, &info, nullptr)); ++runs; EXPECT(info == bad && diff(F, F0) == 0, "potri: info %d, expected %d", info, bad);
-    BAD(DpotrsOz(H, LO, n, k, F.p, n, X.p, n, nullptr), DENSEOZ_STATUS_ZERO_PIVOT); EXPECT(diff(X, B) == 0, "potrs changed B");
+    OK(DtrtriOz(H, LO, NU, n, F.p, n, &info, &o)); ++runs; EXPECT(info == bad && diff(F, F0) == 0, "trtri: info %d, expected %d", info, bad);
+    OK(DpotriOz(H, UP, n, F.p, n, &info, &o)); ++runs; EXPECT(info == bad && diff(F, F0) == 0, "potri: info %d, expected %d", info, bad);
+    BAD(DpotrsOz(H, LO, n, k, F.p, n, X.p, n, &o), DENSEOZ_STATUS_ZERO_PIVOT); EXPECT(diff(X, B) == 0, "potrs changed B");
   }
   // precision setting, statistics, streams, cache
   BAD(denseozSetMantissaBits(H, -1), INV); OK(denseozSetMantissaBits(H, 55)); OK(denseozGetMantissaBits(H, &bits)); EXPECT(bits == 55, "bits %d", bits);

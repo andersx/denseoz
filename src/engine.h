@@ -63,6 +63,7 @@ void tri_to_dense(View L, double *W, long ldW, bool unit, cudaStream_t s);      
 void sym_to_dense(View L, double *W, long ldW, cudaStream_t s);                       // W = L mirrored
 void dense_to_view(const double *T, long ldT, View X, cudaStream_t s);                // X = T (rectangular)
 void scale(View X, double beta, bool lower_only, cudaStream_t s);                     // X = beta * X (0: X not read)
+void first_zero_pivot(View D, int *out, cudaStream_t s);  // the same for the first element equal to 0
 void first_bad_pivot(View D, int *out, cudaStream_t s);  // *out = 1-based first diagonal element not > 0, or a huge value
 
 // ---------------------------------------------------------------------------
@@ -619,8 +620,14 @@ template <class F> denseozStatus_t run_native(denseozHandle_t handle, const dens
     if (o.stats) { o.stats->used_native = 1; o.stats->total_seconds = wall.seconds(); }
     return st;
 }
-inline bool too_small(const denseozOpts_t &o, int64_t dim, int automatic) {
-    return dim < (o.min_size >= 0 ? o.min_size : automatic);
+// Where emulation starts to pay off: the order of the matrix and the other dimension (right-hand
+// sides, k), with automatic precision and with a fixed one of up to 63 bits, which is cheaper.
+// Measured on an RTX 5070 Ti against native cuBLAS and cuSOLVER 13.11 (bench/crossover.csv).
+struct Crossover { int order, order_fixed, other, other_fixed; };
+inline bool too_small(const denseozOpts_t &o, const Crossover &x, int64_t order, int64_t other = INT64_MAX) {
+    if (o.min_size >= 0) return std::min(order, other) < o.min_size;
+    const bool fixed = o.mantissa_bits > 0 && o.mantissa_bits <= 63;
+    return order < (fixed ? x.order_fixed : x.order) || other < (fixed ? x.other_fixed : x.other);
 }
 
 }  // namespace denseoz

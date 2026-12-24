@@ -84,7 +84,7 @@ extern "C" denseozStatus_t DsymmOz(denseozHandle_t handle, cublasSideMode_t side
             scale(View{C, (long)ldc, (int)m, (int)n, false}, *beta, false, s);
             return DENSEOZ_STATUS_SUCCESS;
         });
-    if (too_small(o, std::min(na, nrhs), 96))
+    if (too_small(o, Crossover{384, 256, 96, 48}, na, nrhs))
         return run_native(handle, o, [&](cudaStream_t) {
             return from_cublas_status(cublasDsymm_64(handle->cublas, side, uplo, m, n, alpha, A, lda, B, ldb, beta, C, ldc));
         });
@@ -116,7 +116,7 @@ extern "C" denseozStatus_t Dsyr2kOz(denseozHandle_t handle, cublasFillMode_t upl
             scale(lower_view(uplo, n, C, ldc), *beta, true, s);
             return DENSEOZ_STATUS_SUCCESS;
         });
-    if (too_small(o, std::min(n, k), 96))
+    if (too_small(o, Crossover{384, 320, 48, 32}, n, k))
         return run_native(handle, o, [&](cudaStream_t) {
             return from_cublas_status(cublasDsyr2k_64(handle->cublas, uplo, trans, n, k, alpha, A, lda, B, ldb, beta, C, ldc));
         });
@@ -148,7 +148,7 @@ extern "C" denseozStatus_t DtrmmOz(denseozHandle_t handle, cublasSideMode_t side
             scale(View{C, (long)ldc, (int)m, (int)n, false}, 0.0, false, s);
             return DENSEOZ_STATUS_SUCCESS;
         });
-    if (too_small(o, std::min(na, nrhs), 96))
+    if (too_small(o, Crossover{448, 320, 128, 48}, na, nrhs))
         return run_native(handle, o, [&](cudaStream_t) {
             return from_cublas_status(
                 cublasDtrmm_64(handle->cublas, side, uplo, trans, diag, m, n, alpha, A, lda, B, ldb, C, ldc));
@@ -163,7 +163,7 @@ extern "C" denseozStatus_t DtrmmOz(denseozHandle_t handle, cublasSideMode_t side
         [&](Tri &z) {
             z.L    = lower_view(uplo, na, A, lda);
             z.unit = (diag == CUBLAS_DIAG_UNIT);
-            z.nb   = (int)std::min<int64_t>(o.tile ? o.tile : 1024, na);
+            z.nb   = (int)std::min<int64_t>(o.tile ? o.tile : 2048, na);
             z.alloc_diag(z.nb);
             z.alloc_tmp(z.nb, (long)nrhs);
         },

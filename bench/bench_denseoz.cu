@@ -2,7 +2,8 @@
 //   bench_denseoz ROUTINE N [K] [methods] [reps] [decades]
 // ROUTINE: symm syr2k trmm potrf potrs trtri potri. K: right-hand sides / inner dimension (default N).
 // methods: comma list of native, nvidia (built-in emulation switched on), and mantissa bits for
-// DenseOz (0 = automatic; append :T for another tile size). Prints CSV. Times are the best of reps.
+// DenseOz (0 = automatic; append :T for another tile size), which never switch to native code;
+// "default" = DenseOz with default options. Prints CSV. Times are the best of reps.
 // Accuracy: 2000 sampled entries recomputed in double-double; |entry - exact| / sum |terms| for
 // products, the same for the residuals of the factorization, solve and inverses.
 #include <denseoz.h>
@@ -154,7 +155,7 @@ int main(int argc, char** argv) {
     CK(denseozReleaseCache(H)); cublasDestroy(cb); CK(cublasCreate(&cb)); CK(cudaMemPoolTrimTo([] { cudaMemPool_t p; cudaDeviceGetMemPool(&p, 0); return p; }(), 0));
     prepare(); size_t f0, tot; CK(cudaMemGetInfo(&f0, &tot)); unsigned long long base = W.used(); W.peak = 0; W.other = false;
     bool st = m == "native" || m == "nvidia"; denseozOpts_t o; denseozOptsDefault(&o);
-    if (!st) { o.mantissa_bits = atoi(m.c_str()); auto c = m.find(':'); if (c != std::string::npos) o.tile = atoi(m.c_str() + c + 1); }
+    if (!st && m != "default") { o.min_size = 0; o.mantissa_bits = atoi(m.c_str()); auto c = m.find(':'); if (c != std::string::npos) o.tile = atoi(m.c_str() + c + 1); }
     double best = -1;
     unsigned long long peak = 0;
     for (int q = 0; q < reps; ++q) {

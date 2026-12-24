@@ -113,6 +113,30 @@ struct Inv : Tri {
     }
 };
 
+// Work space and info value of a native cuSOLVER call
+struct NativeWork {
+    Cache            *cache = nullptr;
+    cudaStream_t      s;
+    void             *dev  = nullptr;
+    int              *info = nullptr;
+    std::vector<char> host;
+    NativeWork(denseozHandle_t handle, cudaStream_t s_) : s(s_) {
+        denseozStatus_t e = cache_get(handle, &cache);
+        if (e != DENSEOZ_STATUS_SUCCESS) throw Error{e};
+        info = ensure<int>(cache->dinfo, sizeof(int), s);
+    }
+    void alloc(size_t dws, size_t hws) {
+        dev = ensure<void>(cache->potrf, std::max<size_t>(dws, 8), s);
+        host.resize(hws + 1);
+    }
+    int read_info() {
+        int h = 0;
+        OZ_CU(cudaMemcpyAsync(&h, info, sizeof(int), cudaMemcpyDeviceToHost, s));
+        OZ_CU(cudaStreamSynchronize(s));
+        return h;
+    }
+};
+
 denseozStatus_t inverse(denseozHandle_t handle, cublasFillMode_t uplo, bool unit, int64_t n, double *A, int64_t lda,
                         int *info, const denseozOpts_t *opts, bool potri) {
     DENSEOZ_CHECK_HANDLE(handle);
@@ -121,6 +145,29 @@ denseozStatus_t inverse(denseozHandle_t handle, cublasFillMode_t uplo, bool unit
     denseozOpts_t   o;
     denseozStatus_t st = get_opts(handle, opts, &o);
     if (st != DENSEOZ_STATUS_SUCCESS || n == 0) return st;
+    // cuSOLVER's TRTRI overwrites the diagonal of a unit triangle, so those never go there
+    if (!unit && too_small(o, potri ? Crossover{1280, 1024, 0, 0} : Crossover{1536, 1280, 0, 0}, n))
+        return run_native(handle, o, [&](cudaStream_t s) {
+            const auto cs = handle->cusolver;
+            NativeWork w(handle, s);
+            first_zero_pivot(lower_view(uplo, n, A, lda), w.info, s);  // before anything is overwritten
+            int first = w.read_info();
+            if (first <= n) { *info = first; return DENSEOZ_STATUS_SUCCESS; }
+            if (potri) {
+                int lwork = 0;
+                OZ_CS(cusolverDnDpotri_bufferSize(cs, uplo, (int)n, A, (int)lda, &lwork));
+                w.alloc(sizeof(double) * lwork, 0);
+                OZ_CS(cusolverDnDpotri(cs, uplo, (int)n, A, (int)lda, (double *)w.dev, lwork, w.info));
+            } else {
+                size_t dws = 0, hws = 0;
+                const cublasDiagType_t d = CUBLAS_DIAG_NON_UNIT;
+                OZ_CS(cusolverDnXtrtri_bufferSize(cs, uplo, d, n, CUDA_R_64F, A, lda, &dws, &hws));
+                w.alloc(dws, hws);
+                OZ_CS(cusolverDnXtrtri(cs, uplo, d, n, CUDA_R_64F, A, lda, w.dev, dws, w.host.data(), hws, w.info));
+            }
+            *info = w.read_info();
+            return DENSEOZ_STATUS_SUCCESS;
+        });
     st = run<Inv>(
         handle, o, (int)n,
         [&](Inv &z) {
@@ -149,22 +196,16 @@ extern "C" denseozStatus_t DpotrfOz(denseozHandle_t handle, cublasFillMode_t upl
     denseozOpts_t   o;
     denseozStatus_t st = get_opts(handle, opts, &o);
     if (st != DENSEOZ_STATUS_SUCCESS || n == 0) return st;
-    if (too_small(o, n, 2048))
+    if (too_small(o, Crossover{3072, 2816, 0, 0}, n))
         return run_native(handle, o, [&](cudaStream_t s) {
-            size_t dws = 0, hws = 0;
-            DENSEOZ_CHECK_CUSOLVER(cusolverDnXpotrf_bufferSize(handle->cusolver, handle->params, uplo, n, CUDA_R_64F, A, lda,
-                                                               CUDA_R_64F, &dws, &hws));
-            Cache *cache = nullptr;
-            denseozStatus_t e = cache_get(handle, &cache);
-            if (e != DENSEOZ_STATUS_SUCCESS) return e;
-            void             *dw = ensure<void>(cache->potrf, std::max<size_t>(dws, 8), s);
-            int              *di = ensure<int>(cache->dinfo, sizeof(int), s);
-            std::vector<char> hw(hws + 1);
-            DENSEOZ_CHECK_CUSOLVER(cusolverDnXpotrf(handle->cusolver, handle->params, uplo, n, CUDA_R_64F, A, lda, CUDA_R_64F, dw,
-                                                    dws, hw.data(), hws, di));
-            DENSEOZ_CHECK_CUDA(cudaMemcpyAsync(info, di, sizeof(int), cudaMemcpyDeviceToHost, s));
-            DENSEOZ_CHECK_CUDA(cudaStreamSynchronize(s));
-            *info = failed_minor(lower_view(uplo, n, A, lda), {*info}, di, s);
+            size_t       dws = 0, hws = 0;
+            const auto   cs = handle->cusolver;
+            const View   L  = lower_view(uplo, n, A, lda);
+            NativeWork   w(handle, s);
+            OZ_CS(cusolverDnXpotrf_bufferSize(cs, handle->params, uplo, n, CUDA_R_64F, A, lda, CUDA_R_64F, &dws, &hws));
+            w.alloc(dws, hws);
+            OZ_CS(cusolverDnXpotrf(cs, handle->params, uplo, n, CUDA_R_64F, A, lda, CUDA_R_64F, w.dev, dws, w.host.data(), hws, w.info));
+            *info = failed_minor(L, {w.read_info()}, w.info, s);
             return DENSEOZ_STATUS_SUCCESS;
         });
 
@@ -202,10 +243,13 @@ extern "C" denseozStatus_t DpotrsOz(denseozHandle_t handle, cublasFillMode_t upl
     denseozStatus_t st = get_opts(handle, opts, &o);
     if (st != DENSEOZ_STATUS_SUCCESS || n == 0 || nrhs == 0) return st;
     if (!A || !B) return DENSEOZ_STATUS_INVALID_VALUE;
-    if (too_small(o, std::min(n, nrhs), 128))
-        return run_native(handle, o, [&](cudaStream_t) {
+    if (too_small(o, Crossover{1024, 768, 192, 96}, n, nrhs))
+        return run_native(handle, o, [&](cudaStream_t s) {
             const double one = 1.0;
             const bool   up  = (uplo == CUBLAS_FILL_MODE_UPPER);
+            NativeWork   w(handle, s);
+            first_zero_pivot(lower_view(uplo, n, A, lda), w.info, s);
+            if (w.read_info() <= n) return DENSEOZ_STATUS_ZERO_PIVOT;
             for (int k = 0; k < 2; ++k)
                 DENSEOZ_CHECK_CUBLAS(cublasDtrsm_64(handle->cublas, CUBLAS_SIDE_LEFT, uplo, (k == 0) == up ? CUBLAS_OP_T : CUBLAS_OP_N,
                                                     CUBLAS_DIAG_NON_UNIT, n, nrhs, &one, A, lda, B, ldb));
