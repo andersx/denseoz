@@ -167,9 +167,12 @@ def _call(fn, tensors, args, mantissa_bits, workspace_bytes, mem_budget_bytes, m
         h = _handle(device)
         _check_version(h.cublas_version())
         h.set_stream(torch.cuda.current_stream().cuda_stream)
-        # PyTorch keeps freed tensors cached, which the library sees as used memory
-        want = max(int(workspace_bytes), int(mem_budget_bytes), 2 << 30) + (1 << 30)
-        if torch.cuda.mem_get_info()[0] < want and torch.cuda.memory_reserved() > torch.cuda.memory_allocated():
+        # PyTorch keeps freed tensors cached, which the library sees as used memory. The library's own
+        # workspace and scratch from earlier calls are reused.
+        default = (1 << 30) if max(max(t.shape) for t in tensors) <= 16384 else (2 << 30)
+        want = max(int(workspace_bytes), int(mem_budget_bytes), default) + (1 << 30)
+        have = torch.cuda.mem_get_info()[0] + h.cache_size()
+        if have < want and torch.cuda.memory_reserved() > torch.cuda.memory_allocated():
             torch.cuda.empty_cache()
         return fn(
             h, *args, -1 if mantissa_bits is None else int(mantissa_bits), int(workspace_bytes),

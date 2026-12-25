@@ -372,6 +372,19 @@ static void t_api() {
   OK(DsymmOz(H, L, LO, n, k, &one, S.p, n, B.p, n, &zero, C.p, n, &o)); ++runs; EXPECT(st.emu_bits_min == 55 && st.emu_bits_max == 55 && !st.used_native, "handle bits: used %d-%d", st.emu_bits_min, st.emu_bits_max);
   o.mantissa_bits = 0; OK(DsymmOz(H, L, LO, n, k, &one, S.p, n, B.p, n, &zero, C.p, n, &o)); ++runs; EXPECT(st.emu_bits_max > 55, "automatic: used %d-%d", st.emu_bits_min, st.emu_bits_max);
   OK(denseozSetMantissaBits(H, 0));
+  { // a call with statistics must not leave a pointer behind that later calls write to
+    const int words = 1 << 16; std::vector<int*> bufs(128); std::vector<int> v(words); int changed = 0;  // size of the freed buffer
+    for (int*& b : bufs) { CK(cudaMallocAsync((void**)&b, 4 * words, (cudaStream_t)0)); CK(cudaMemsetAsync(b, 0x5a, 4 * words, (cudaStream_t)0)); }
+    denseozOpts_t p; denseozOptsDefault(&p);
+    OK(DsymmOz(H, L, LO, n, k, &one, S.p, n, B.p, n, &zero, C.p, n, &p)); ++runs;
+    for (int* b : bufs) { CK(cudaMemcpy(v.data(), b, 4 * words, cudaMemcpyDeviceToHost)); for (int x : v) changed += x != 0x5a5a5a5a; CK(cudaFreeAsync(b, (cudaStream_t)0)); }
+    EXPECT(changed == 0, "a call without statistics overwrote %d words of foreign memory", changed);
+    size_t bytes = 0; OK(denseozGetCacheSize(H, &bytes)); EXPECT(bytes >= (size_t)1 << 30, "cache size %zu", bytes);
+    // running out of memory has its own error code and does not disturb the next call
+    p.workspace_bytes = (size_t)1 << 42; p.min_size = 0; Mat Q(A);
+    BAD(DpotrfOz(H, LO, n, Q.p, n, &info, &p), DENSEOZ_STATUS_ALLOC_FAILED);
+    p.workspace_bytes = 0; p.min_size = 1 << 20; OK(DpotrfOz(H, LO, n, Q.p, n, &info, &p)); ++runs; EXPECT(info == 0, "native call after a failed one: info %d", info);
+  }
   OK(DsymmOz(H, L, LO, n, 20, &one, S.p, n, B.p, n, &zero, C.p, n, &o)); ++runs; EXPECT(st.used_native == 1, "20 right-hand sides should run natively");
   o.emulate = 0; { Mat R(C); OK(DsymmOz(H, L, LO, n, k, &one, S.p, n, B.p, n, &zero, R.p, n, &o)); ++runs; EXPECT(st.emu_bits_max == 0, "emulate = 0 used emulation"); }
   cudaStream_t s, g; CK(cudaStreamCreate(&s)); Mat R(C), X(C);

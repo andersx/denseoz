@@ -1,4 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
+
+# The oldest architecture CUDA 13 supports runs on all newer GPUs. This has to come before project(),
+# which fills in the compiler's own default.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES AND NOT DEFINED ENV{CUDAARCHS})
+    set(CMAKE_CUDA_ARCHITECTURES 75 CACHE STRING "GPU architectures to build for")
+endif()
+
 project(denseoz VERSION 0.1.0 LANGUAGES CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -9,12 +16,6 @@ set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 # Emulated FP64 with the Ozaki-II scheme needs cuBLAS 13.7
 if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13.4)
     message(FATAL_ERROR "DenseOz needs CUDA 13.4 or later (found ${CMAKE_CUDA_COMPILER_VERSION})")
-endif()
-# The oldest architecture CUDA 13 supports runs on all newer GPUs. project() fills in the compiler's
-# default, so test whether the caller chose one.
-if(NOT DEFINED CACHE{CMAKE_CUDA_ARCHITECTURES} OR DENSEOZ_DEFAULT_CUDA_ARCH)
-    set(DENSEOZ_DEFAULT_CUDA_ARCH ON CACHE INTERNAL "")
-    set(CMAKE_CUDA_ARCHITECTURES 75)
 endif()
 message(STATUS "denseoz: CUDA architectures ${CMAKE_CUDA_ARCHITECTURES}")
 

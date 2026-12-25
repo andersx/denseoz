@@ -86,7 +86,10 @@ inline void report(const char *what, int code, int line) {
 #define OZ_CU(x)                                                                         \
     do {                                                                                 \
         cudaError_t e_ = (x);                                                            \
-        if (e_ != cudaSuccess) { report(cudaGetErrorString(e_), (int)e_, __LINE__); throw Error{DENSEOZ_STATUS_EXECUTION_FAILED}; } \
+        if (e_ != cudaSuccess) {                                                         \
+            report(cudaGetErrorString(e_), (int)e_, __LINE__);                           \
+            throw Error{e_ == cudaErrorMemoryAllocation ? DENSEOZ_STATUS_ALLOC_FAILED : DENSEOZ_STATUS_EXECUTION_FAILED}; \
+        }                                                                                \
     } while (0)
 
 // ---------------------------------------------------------------------------
@@ -197,6 +200,21 @@ struct LtGemm {
                 if (emulate)
                     OZ_CB(cublasLtMatmulDescSetAttribute(desc[a][b], CUBLASLT_MATMUL_DESC_EMULATION_DESCRIPTOR, &edesc, sizeof(edesc)));
             }
+    }
+    // Must be called before d_bits is freed: the descriptors outlive the call and would otherwise
+    // keep writing bit counts to its address.
+    void detach_bits() {
+        if (!d_bits) return;
+        d_bits = nullptr;
+        if (!edesc) return;
+        int *none = nullptr;
+        bool ok = cublasLtEmulationDescSetAttribute(edesc, CUBLASLT_EMULATION_DESC_FIXEDPOINT_MANTISSA_BIT_COUNT_POINTER, &none,
+                                                    sizeof(none)) == CUBLAS_STATUS_SUCCESS;
+        for (int a = 0; a < 2; ++a)
+            for (int b = 0; b < 2; ++b)
+                ok = ok && cublasLtMatmulDescSetAttribute(desc[a][b], CUBLASLT_MATMUL_DESC_EMULATION_DESCRIPTOR, &edesc,
+                                                          sizeof(edesc)) == CUBLAS_STATUS_SUCCESS;
+        if (!ok) destroy_descs();  // rebuilt by the next configure()
     }
     void destroy_descs() {
         for (int a = 0; a < 2; ++a)
@@ -594,8 +612,10 @@ denseozStatus_t run(denseozHandle_t handle, const denseozOpts_t &opts, int n, Se
         } catch (Error &e) {
             st = e.st;
             cublasSetMathMode(z.cb, CUBLAS_DEFAULT_MATH);
+            // CUDA keeps the error until it is read; the launch check of a later call would report it
+            cudaGetLastError();
         }
-        if (z.lt.d_bits) { cudaFreeAsync(z.lt.d_bits, z.s); z.lt.d_bits = nullptr; }
+        if (int *bits = z.lt.d_bits) { z.lt.detach_bits(); cudaFreeAsync(bits, z.s); }
         cudaStreamSynchronize(z.s);
         // a zero pivot is a property of the data; after any other failure, start afresh next time
         if (st != DENSEOZ_STATUS_SUCCESS && st != DENSEOZ_STATUS_ZERO_PIVOT) {
@@ -615,7 +635,7 @@ template <class F> denseozStatus_t run_native(denseozHandle_t handle, const dens
     cudaStream_t s;
     DENSEOZ_CHECK_CUBLAS(cublasGetStream(handle->cublas, &s));
     denseozStatus_t st;
-    try { st = f(s); } catch (Error &e) { st = e.st; }
+    try { st = f(s); } catch (Error &e) { st = e.st; cudaGetLastError(); }
     DENSEOZ_CHECK_CUDA(cudaStreamSynchronize(s));
     if (o.stats) { o.stats->used_native = 1; o.stats->total_seconds = wall.seconds(); }
     return st;

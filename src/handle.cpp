@@ -64,6 +64,17 @@ extern "C" denseozStatus_t denseozReleaseCache(denseozHandle_t handle) {
     return DENSEOZ_STATUS_SUCCESS;
 }
 
+extern "C" denseozStatus_t denseozGetCacheSize(denseozHandle_t handle, size_t *bytes) {
+    DENSEOZ_CHECK_HANDLE(handle);
+    if (!bytes) return DENSEOZ_STATUS_INVALID_VALUE;
+    *bytes = 0;
+    if (handle->cache) {
+        if (handle->cache->lt.ws) *bytes += handle->cache->lt.wsb;
+        for (auto *b : handle->cache->bufs()) *bytes += b->n;
+    }
+    return DENSEOZ_STATUS_SUCCESS;
+}
+
 extern "C" denseozStatus_t denseozGetCublasVersion(denseozHandle_t handle, int *version) {
     DENSEOZ_CHECK_HANDLE(handle);
     if (!version) return DENSEOZ_STATUS_INVALID_VALUE;

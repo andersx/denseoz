@@ -205,6 +205,22 @@ def test_stream():
         assert torch.equal(oz.dsymm_oz(S, B), want)
 
 
+def test_cache_kept_when_workspace_is_reused(monkeypatch):
+    """PyTorch's cache is left alone when the library's own cached workspace is enough."""
+    A = torch.randn(1500, 1500, dtype=torch.float64, device="cuda")
+    oz.dsyr2k_oz(A, A, min_size=0)
+    tmp = torch.randn(1000, 1000, dtype=torch.float64, device="cuda")
+    del tmp  # something for empty_cache to free
+    calls = []
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: calls.append(1))
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: ((3 << 30) // 2, 16 << 30))
+    oz.dsyr2k_oz(A, A, min_size=0)
+    assert not calls
+    oz.release_cache()
+    oz.dsyr2k_oz(A, A, min_size=0)
+    assert calls
+
+
 def test_makes_room_in_torch_cache():
     """Memory that PyTorch only has cached must not starve the workspace."""
     oz.release_cache()

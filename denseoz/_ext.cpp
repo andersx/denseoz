@@ -84,6 +84,7 @@ PYBIND11_MODULE(_denseoz_C, m) {
         .def("set_mantissa_bits", [](Handle &H, int b) { check(denseozSetMantissaBits(H.h, b)); })
         .def("get_mantissa_bits", [](Handle &H) { int b = 0; check(denseozGetMantissaBits(H.h, &b)); return b; })
         .def("release_cache", [](Handle &H) { check(denseozReleaseCache(H.h)); })
+        .def("cache_size", [](Handle &H) { size_t b = 0; check(denseozGetCacheSize(H.h, &b)); return b; })
         .def("cublas_version", [](Handle &H) { int v = 0; check(denseozGetCublasVersion(H.h, &v)); return v; });
     m.def("dsymm", &dsymm, release());
     m.def("dsyr2k", &dsyr2k, release());

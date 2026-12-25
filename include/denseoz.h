@@ -46,6 +46,8 @@ denseozStatus_t denseozGetMantissaBits(denseozHandle_t handle, int *bits);
 /* The handle keeps its emulation workspace (1-2 GiB) and scratch buffers between calls. This frees
  * them; denseozDestroy also does. */
 denseozStatus_t denseozReleaseCache(denseozHandle_t handle);
+/* Device memory currently kept that way, in bytes. */
+denseozStatus_t denseozGetCacheSize(denseozHandle_t handle, size_t *bytes);
 
 /* Version of the cuBLAS library loaded at run time, e.g. 131100 for 13.11.0. */
 denseozStatus_t denseozGetCublasVersion(denseozHandle_t handle, int *version);
